@@ -1,0 +1,13 @@
+{
+  "name": "school-inventory-system",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "pg": "^8.13.1"
+  },
+  "scripts": {
+    "db:migrate:hosted": "node scripts/migrate-sqlite-to-postgres.js",
+    "db:reset": "node scripts/reset-database.js",
+    "start": "node server.js"
+  }
+}
