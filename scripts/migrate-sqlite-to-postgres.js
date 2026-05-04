@@ -23,6 +23,10 @@ async function main() {
   const stockMovements = sqlite.prepare("SELECT * FROM stock_movements ORDER BY created_at, id").all();
 
   await db.transaction(async (tx) => {
+    await tx.exec("DELETE FROM stock_movements;");
+    await tx.exec("DELETE FROM inventory_items;");
+    await tx.exec("DELETE FROM teachers;");
+
     for (const teacher of teachers) {
       await tx.prepare(`
         INSERT INTO teachers (
@@ -79,33 +83,10 @@ async function main() {
         INSERT INTO inventory_items (
           id, name, category, description, asset_tag, quantity, quantity_per_property_card,
           quantity_per_physical_count, usable_count, non_usable_count, unit_of_measurement, amount,
-          uacs_code, fund_cluster_code, asset_type, acquired_type, acquired_details, location,
-          status, assigned_teacher_id, assigned_date, notes, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET
-          name = EXCLUDED.name,
-          category = EXCLUDED.category,
-          description = EXCLUDED.description,
-          asset_tag = EXCLUDED.asset_tag,
-          quantity = EXCLUDED.quantity,
-          quantity_per_property_card = EXCLUDED.quantity_per_property_card,
-          quantity_per_physical_count = EXCLUDED.quantity_per_physical_count,
-          usable_count = EXCLUDED.usable_count,
-          non_usable_count = EXCLUDED.non_usable_count,
-          unit_of_measurement = EXCLUDED.unit_of_measurement,
-          amount = EXCLUDED.amount,
-          uacs_code = EXCLUDED.uacs_code,
-          fund_cluster_code = EXCLUDED.fund_cluster_code,
-          asset_type = EXCLUDED.asset_type,
-          acquired_type = EXCLUDED.acquired_type,
-          acquired_details = EXCLUDED.acquired_details,
-          location = EXCLUDED.location,
-          status = EXCLUDED.status,
-          assigned_teacher_id = EXCLUDED.assigned_teacher_id,
-          assigned_date = EXCLUDED.assigned_date,
-          notes = EXCLUDED.notes,
-          created_at = EXCLUDED.created_at,
-          updated_at = EXCLUDED.updated_at
+          uacs_code, fund_cluster_code, asset_type, acquired_type, acquired_details, reference_number,
+          ics_source_number, ics_distribute_number, location, status, assigned_teacher_id, assigned_date,
+          notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         item.id,
         item.name,
@@ -124,6 +105,9 @@ async function main() {
         item.asset_type,
         item.acquired_type,
         item.acquired_details,
+        item.reference_number || "",
+        item.ics_source_number || "",
+        item.ics_distribute_number || "",
         item.location,
         item.status,
         item.assigned_teacher_id,
@@ -139,14 +123,6 @@ async function main() {
         INSERT INTO stock_movements (
           id, inventory_item_id, movement_type, quantity, movement_date, personnel_name, remarks, created_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET
-          inventory_item_id = EXCLUDED.inventory_item_id,
-          movement_type = EXCLUDED.movement_type,
-          quantity = EXCLUDED.quantity,
-          movement_date = EXCLUDED.movement_date,
-          personnel_name = EXCLUDED.personnel_name,
-          remarks = EXCLUDED.remarks,
-          created_at = EXCLUDED.created_at
       `).run(
         movement.id,
         movement.inventory_item_id,

@@ -26,13 +26,19 @@ const itemAcquiredType = document.querySelector("#itemAcquiredType");
 const itemAcquiredDetailsWrap = document.querySelector("#itemAcquiredDetailsWrap");
 const itemAcquiredDetailsLabel = document.querySelector("#itemAcquiredDetailsLabel");
 const itemAcquiredDetailsInput = document.querySelector("#itemAcquiredDetails");
+const itemReferenceNumberInput = document.querySelector("#itemReferenceNumber");
+const itemIcsSourceNumberInput = document.querySelector("#itemIcsSourceNumber");
+const itemIcsDistributeNumberInput = document.querySelector("#itemIcsDistributeNumber");
 
 const filterTeacher = document.querySelector("#filterTeacher");
 const filterStatus = document.querySelector("#filterStatus");
 const filterItemType = document.querySelector("#filterItemType");
+const filterCategory = document.querySelector("#filterCategory");
 const searchInput = document.querySelector("#searchInput");
 const inventoryTableWrap = document.querySelector("#inventoryTableWrap");
 const downloadCsvBtn = document.querySelector("#downloadCsvBtn");
+const downloadSemiExpendableReportBtn = document.querySelector("#downloadSemiExpendableReportBtn");
+const downloadPpeReportBtn = document.querySelector("#downloadPpeReportBtn");
 const stockCardItemTitle = document.querySelector("#stockCardItemTitle");
 const stockCardItemSummary = document.querySelector("#stockCardItemSummary");
 const stockMovementTableWrap = document.querySelector("#stockMovementTableWrap");
@@ -41,6 +47,7 @@ const heroStats = document.querySelector("#heroStats");
 const isStockCardPage = window.location.pathname.endsWith("/stock-card.html") || window.location.pathname.endsWith("stock-card.html");
 const isInventoryItemPage = window.location.pathname.endsWith("/inventory-item.html") || window.location.pathname.endsWith("inventory-item.html");
 const isInventoryListPage = window.location.pathname.endsWith("/inventory-list.html") || window.location.pathname.endsWith("inventory-list.html");
+const isReportsPage = window.location.pathname.endsWith("/reports.html") || window.location.pathname.endsWith("reports.html");
 const isStockCardItemPage = window.location.pathname.endsWith("/stock-card-item.html") || window.location.pathname.endsWith("stock-card-item.html");
 const stockInModal = document.querySelector("#stockInModal");
 const stockOutModal = document.querySelector("#stockOutModal");
@@ -66,6 +73,9 @@ const editItemAcquiredType = document.querySelector("#editItemAcquiredType");
 const editItemAcquiredDetailsWrap = document.querySelector("#editItemAcquiredDetailsWrap");
 const editItemAcquiredDetailsLabel = document.querySelector("#editItemAcquiredDetailsLabel");
 const editItemAcquiredDetailsInput = document.querySelector("#editItemAcquiredDetails");
+const editItemReferenceNumberInput = document.querySelector("#editItemReferenceNumber");
+const editItemIcsSourceNumberInput = document.querySelector("#editItemIcsSourceNumber");
+const editItemIcsDistributeNumberInput = document.querySelector("#editItemIcsDistributeNumber");
 
 let editingItemId = "";
 let editingTeacherId = "";
@@ -217,12 +227,24 @@ if (filterItemType) {
   filterItemType.addEventListener("change", handleInventoryFilterChange);
 }
 
+if (filterCategory) {
+  filterCategory.addEventListener("change", handleInventoryFilterChange);
+}
+
 if (searchInput) {
   searchInput.addEventListener("input", handleInventoryFilterChange);
 }
 
 if (downloadCsvBtn) {
   downloadCsvBtn.addEventListener("click", downloadInventoryCsv);
+}
+
+if (downloadSemiExpendableReportBtn) {
+  downloadSemiExpendableReportBtn.addEventListener("click", downloadSemiExpendableReportCsv);
+}
+
+if (downloadPpeReportBtn) {
+  downloadPpeReportBtn.addEventListener("click", downloadPpeReportCsv);
 }
 
 initializeApp();
@@ -276,6 +298,7 @@ async function apiFetch(path, options = {}) {
 function render() {
   renderStats();
   renderTeacherSelects();
+  renderInventoryFilters();
   renderTeachers();
   renderInventory();
   renderStockCardItemPage();
@@ -288,14 +311,15 @@ function renderStats() {
     return;
   }
 
-  const assigned = state.inventory.filter((item) => item.teacherId).length;
-  const available = state.inventory.filter((item) => item.status === "Available").length;
+  const ppeCount = state.inventory.filter((item) => item.assetType === "PPE" && Number(item.quantity) > 0).length;
+  const semiExpandableCount = state.inventory.filter((item) => item.assetType === "Semi-Expandable" && Number(item.quantity) > 0).length;
+  const consumableCount = state.inventory.filter((item) => item.assetType === "Not Expandable" && Number(item.quantity) > 0).length;
 
   heroStats.innerHTML = [
     statMarkup(state.teachers.length, "Personnel"),
-    statMarkup(state.inventory.length, "Items"),
-    statMarkup(assigned, "Assigned"),
-    statMarkup(available, "Available"),
+    statMarkup(ppeCount, "PPE"),
+    statMarkup(semiExpandableCount, "Semi-Expendable"),
+    statMarkup(consumableCount, "Consumables"),
   ].join("");
 }
 
@@ -338,6 +362,24 @@ function renderTeacherSelects() {
     if (selectedStockOutTeacher && state.teachers.some((teacher) => teacher.id === selectedStockOutTeacher)) {
       stockOutTeacher.value = selectedStockOutTeacher;
     }
+  }
+}
+
+function renderInventoryFilters() {
+  if (!filterCategory) {
+    return;
+  }
+
+  const selectedCategory = filterCategory.value;
+  const categoryOptions = [...new Set(state.inventory.map((item) => item.category).filter(Boolean))]
+    .sort((left, right) => left.localeCompare(right))
+    .map((category) => `<option value="${escapeHtml(category)}">${escapeHtml(category)}</option>`)
+    .join("");
+
+  filterCategory.innerHTML = `<option value="All">All Categories</option>${categoryOptions}`;
+
+  if (selectedCategory === "All" || state.inventory.some((item) => item.category === selectedCategory)) {
+    filterCategory.value = selectedCategory;
   }
 }
 
@@ -465,6 +507,9 @@ async function handleInventorySubmit(event) {
     assetType: document.querySelector("#itemAssetType").value,
     acquiredType: document.querySelector("#itemAcquiredType").value,
     acquiredDetails: getAcquiredDetailsValue(""),
+    referenceNumber: itemReferenceNumberInput ? itemReferenceNumberInput.value.trim() : "",
+    icsSourceNumber: itemIcsSourceNumberInput ? itemIcsSourceNumberInput.value.trim() : "",
+    icsDistributeNumber: itemIcsDistributeNumberInput ? itemIcsDistributeNumberInput.value.trim() : "",
     location: document.querySelector("#itemLocation").value.trim(),
     status: getStatusForAssignment(selectedStatus, teacherId),
     teacherId,
@@ -541,10 +586,11 @@ function renderInventory() {
           ${isStockCardPage ? "<th>Description</th>" : ""}
           ${isStockCardPage ? "<th>Unit of Measurement</th>" : ""}
           ${isStockCardPage ? "<th>Remaining Quantity</th>" : "<th>Category</th>"}
-          <th>Price per Item</th>
+          ${isStockCardPage ? "<th>Price per Item</th>" : ""}
           <th>${isStockCardPage ? "Status" : "Quantity"}</th>
           ${isStockCardPage ? "" : "<th>Assigned Personnel</th>"}
           <th>Location</th>
+          ${isStockCardPage ? "" : "<th>Details</th>"}
           <th>Actions</th>
         </tr>
       </thead>
@@ -558,7 +604,7 @@ function renderInventory() {
                 <td>
                   ${isStockCardPage ? `<a class="item-link" href="stock-card-item.html?id=${encodeURIComponent(item.id)}"><strong>${escapeHtml(item.name)}</strong></a>` : `<strong>${escapeHtml(item.name)}</strong>`}<br>
                   <span class="notes">${escapeHtml(item.category)}</span>${isStockCardPage ? "" : `<br>
-                  <span class="notes">Property Card: ${item.quantityPerPropertyCard ?? 0} • Physical Count: ${item.quantityPerPhysicalCount ?? 0}</span><br>
+                  <span class="notes">${escapeHtml(item.description || "No description")}</span><br>
                   <span class="notes">Usable: ${item.usableCount ?? 0} • Non-usable: ${item.nonUsableCount ?? 0}</span>`}
                 </td>
                 <td>${escapeHtml(item.assetTag)}</td>
@@ -566,22 +612,7 @@ function renderInventory() {
                 ${isStockCardPage ? `<td>${escapeHtml(item.description || "No description")}</td>` : ""}
                 ${isStockCardPage ? `<td>${escapeHtml(item.unitOfMeasurement || "unit")}</td>` : ""}
                 ${isStockCardPage ? `<td><strong>${item.quantity}</strong></td>` : `<td>${escapeHtml(item.category || "-")}<br><span class="notes">UACS: ${escapeHtml(item.uacsCode || "-")}</span></td>`}
-                <td>
-                  ${
-                    isStockCardPage
-                      ? `<span class="notes">${formatCurrency(item.amount)}</span>`
-                      : `<span class="notes">${escapeHtml(formatItemTypeLabel(item.assetType || "PPE"))}</span><br>
-                  <span class="notes">Acquired: ${escapeHtml(item.acquiredType || "Not Applicable")}</span><br>
-                  ${
-                    item.acquiredDetails
-                      ? `<span class="notes">${escapeHtml(getAcquiredDetailsText(item.acquiredType, item.acquiredDetails))}</span><br>`
-                      : ""
-                  }
-                  <span class="notes">${formatCurrency(item.amount)}</span><br>
-                  <span class="notes">UACS: ${escapeHtml(item.uacsCode || "-")}</span><br>
-                  <span class="notes">Total amount: ${formatCurrency(getInventoryTotalAmount(item))}</span>`
-                  }
-                </td>
+                ${isStockCardPage ? `<td><span class="notes">${formatCurrency(item.amount)}</span></td>` : ""}
                 <td>${
                   isStockCardPage
                     ? `<span class="status-badge status-${item.status}">${escapeHtml(formatStatusLabel(item.status))}</span>`
@@ -589,6 +620,24 @@ function renderInventory() {
                 }</td>
                 ${isStockCardPage ? "" : `<td>${teacher ? `${escapeHtml(getTeacherDisplayName(teacher))}<br><span class="notes">${escapeHtml(teacher.department)}</span>` : "Unassigned"}</td>`}
                 <td>${escapeHtml(item.location)}</td>
+                ${
+                  isStockCardPage
+                    ? ""
+                    : `<td>
+                  <span class="notes">Type: ${escapeHtml(formatItemTypeLabel(item.assetType || "PPE"))}</span><br>
+                  <span class="notes">Acquired: ${escapeHtml(item.acquiredType || "Not Applicable")}</span><br>
+                  <span class="notes">${escapeHtml(getAcquiredDetailsText(item.acquiredType, item.acquiredDetails || "-"))}</span><br>
+                  <span class="notes">Reference No.: ${escapeHtml(item.referenceNumber || "-")}</span><br>
+                  <span class="notes">ICS Source: ${escapeHtml(item.icsSourceNumber || "-")}</span><br>
+                  <span class="notes">ICS Distribute: ${escapeHtml(item.icsDistributeNumber || "-")}</span><br>
+                  <span class="notes">Unit: ${escapeHtml(item.unitOfMeasurement || "-")}</span><br>
+                  <span class="notes">UACS: ${escapeHtml(item.uacsCode || "-")}</span><br>
+                  <span class="notes">Fund Cluster: ${escapeHtml(item.fundClusterCode || "-")}</span><br>
+                  <span class="notes">Status: ${escapeHtml(formatStatusLabel(item.status || "Available"))}</span><br>
+                  <span class="notes">Assigned Date: ${escapeHtml(formatAssignedDate(item.assignedDate) || "-")}</span><br>
+                  <span class="notes">Notes: ${escapeHtml(item.notes || "-")}</span>
+                  </td>`
+                }
                 <td>
                   <div class="table-actions">
                     ${
@@ -623,6 +672,7 @@ function getFilteredInventoryItems() {
   const teacherFilterValue = filterTeacher ? filterTeacher.value : "All";
   const statusFilterValue = filterStatus ? filterStatus.value : "All";
   const itemTypeFilterValue = filterItemType ? filterItemType.value : "All";
+  const categoryFilterValue = filterCategory ? filterCategory.value : "All";
   const searchValue = searchInput ? searchInput.value.trim().toLowerCase() : "";
 
   return state.inventory.filter((item) => {
@@ -631,6 +681,7 @@ function getFilteredInventoryItems() {
     const teacherMatch = teacherFilterValue === "All" || item.teacherId === teacherFilterValue;
     const statusMatch = statusFilterValue === "All" || item.status === statusFilterValue;
     const itemTypeMatch = itemTypeFilterValue === "All" || item.assetType === itemTypeFilterValue;
+    const categoryMatch = categoryFilterValue === "All" || item.category === categoryFilterValue;
     const searchMatch =
       !searchValue ||
       [
@@ -652,7 +703,7 @@ function getFilteredInventoryItems() {
         .toLowerCase()
         .includes(searchValue);
 
-    return stockCardMatch && inventoryItemMatch && teacherMatch && statusMatch && itemTypeMatch && searchMatch;
+    return stockCardMatch && inventoryItemMatch && teacherMatch && statusMatch && itemTypeMatch && categoryMatch && searchMatch;
   });
 }
 
@@ -662,9 +713,38 @@ function downloadInventoryCsv() {
   }
 
   const filteredItems = getFilteredInventoryItems();
+  downloadInventoryRowsAsCsv(filteredItems, "inventory-listing", "There are no inventory items to export.");
+}
 
-  if (!filteredItems.length) {
-    window.alert("There are no inventory items to export.");
+function downloadSemiExpendableReportCsv() {
+  if (!isReportsPage) {
+    return;
+  }
+
+  const semiExpendableItems = state.inventory.filter((item) => item.assetType === "Semi-Expandable");
+  downloadInventoryRowsAsCsv(
+    semiExpendableItems,
+    "report-on-the-physical-count-of-semi-expendable-property",
+    "There are no semi-expendable inventory items to export.",
+  );
+}
+
+function downloadPpeReportCsv() {
+  if (!isReportsPage) {
+    return;
+  }
+
+  const ppeItems = state.inventory.filter((item) => item.assetType === "PPE");
+  downloadInventoryRowsAsCsv(
+    ppeItems,
+    "report-on-the-physical-count-of-property-plant-and-equipment",
+    "There are no PPE inventory items to export.",
+  );
+}
+
+function downloadInventoryRowsAsCsv(items, filenamePrefix, emptyMessage) {
+  if (!items.length) {
+    window.alert(emptyMessage);
     return;
   }
 
@@ -687,13 +767,16 @@ function downloadInventoryCsv() {
       "Type of Item",
       "Acquired",
       "Acquired Details",
+      "Reference Number",
+      "ICS Number (Source)",
+      "ICS Number (Distribute)",
       "Status",
       "Assigned Personnel",
       "Date Assigned",
       "Location",
       "Notes",
     ],
-    ...filteredItems.map((item) => {
+    ...items.map((item) => {
       const teacher = state.teachers.find((entry) => entry.id === item.teacherId);
 
       return [
@@ -714,6 +797,9 @@ function downloadInventoryCsv() {
         formatItemTypeLabel(item.assetType || ""),
         item.acquiredType || "",
         item.acquiredDetails || "",
+        item.referenceNumber || "",
+        item.icsSourceNumber || "",
+        item.icsDistributeNumber || "",
         formatStatusLabel(item.status),
         teacher ? getTeacherDisplayName(teacher) : "",
         item.assignedDate || "",
@@ -728,7 +814,7 @@ function downloadInventoryCsv() {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `inventory-listing-${todayISO()}.csv`;
+  link.download = `${filenamePrefix}-${todayISO()}.csv`;
   document.body.append(link);
   link.click();
   link.remove();
@@ -830,6 +916,15 @@ function openEditModal(itemId) {
   document.querySelector("#editItemAssetType").value = item.assetType || "PPE";
   document.querySelector("#editItemAcquiredType").value = item.acquiredType || "Not Applicable";
   document.querySelector("#editItemAcquiredDetails").value = item.acquiredDetails || "";
+  if (editItemReferenceNumberInput) {
+    editItemReferenceNumberInput.value = item.referenceNumber || "";
+  }
+  if (editItemIcsSourceNumberInput) {
+    editItemIcsSourceNumberInput.value = item.icsSourceNumber || "";
+  }
+  if (editItemIcsDistributeNumberInput) {
+    editItemIcsDistributeNumberInput.value = item.icsDistributeNumber || "";
+  }
   updateAcquiredDetailsUI("edit");
   document.querySelector("#editItemLocation").value = item.location;
   document.querySelector("#editItemStatus").value = item.status;
@@ -867,6 +962,9 @@ async function handleEditInventorySubmit(event) {
     assetType: document.querySelector("#editItemAssetType").value,
     acquiredType: document.querySelector("#editItemAcquiredType").value,
     acquiredDetails: getAcquiredDetailsValue("edit"),
+    referenceNumber: editItemReferenceNumberInput ? editItemReferenceNumberInput.value.trim() : "",
+    icsSourceNumber: editItemIcsSourceNumberInput ? editItemIcsSourceNumberInput.value.trim() : "",
+    icsDistributeNumber: editItemIcsDistributeNumberInput ? editItemIcsDistributeNumberInput.value.trim() : "",
     location: document.querySelector("#editItemLocation").value.trim(),
     status: getStatusForAssignment(document.querySelector("#editItemStatus").value, teacherId),
     teacherId,

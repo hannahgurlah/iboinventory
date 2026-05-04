@@ -1,6 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
-const { randomUUID } = require("node:crypto");
+const { createHash, randomUUID } = require("node:crypto");
 const { db, ensureDatabase } = require("../db");
 
 const csvPath = process.argv[2];
@@ -30,6 +30,9 @@ const headerMap = {
   "Type of Item": "asset_type",
   Acquired: "acquired_type",
   "Acquired Details": "acquired_details",
+  "Reference Number": "reference_number",
+  "ICS Number (Source)": "ics_source_number",
+  "ICS Number (Distribute)": "ics_distribute_number",
   Status: "status",
   "Assigned Personnel": "assigned_personnel",
   "Date Assigned": "assigned_date",
@@ -115,6 +118,9 @@ async function main() {
         asset_type,
         acquired_type,
         acquired_details,
+        reference_number,
+        ics_source_number,
+        ics_distribute_number,
         location,
         status,
         assigned_teacher_id,
@@ -122,7 +128,7 @@ async function main() {
         notes,
         created_at,
         updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
     `);
 
     const updateItem = tx.prepare(`
@@ -143,6 +149,9 @@ async function main() {
         asset_type = ?,
         acquired_type = ?,
         acquired_details = ?,
+        reference_number = ?,
+        ics_source_number = ?,
+        ics_distribute_number = ?,
         location = ?,
         status = ?,
         assigned_teacher_id = ?,
@@ -164,9 +173,11 @@ async function main() {
         item[field] = normalizeValue(field, rawRow[index] ?? "");
       }
 
-      if (!item.name || !item.category || !item.asset_tag) {
+      if (!item.name || !item.category) {
         throw new Error(`Missing required inventory values in row: ${rawRow.join(" | ")}`);
       }
+
+      item.asset_tag ||= buildFallbackAssetTag(item);
 
       item.quantity = Math.max(0, item.quantity || 0);
       item.quantity_per_property_card = Math.max(0, item.quantity_per_property_card ?? item.quantity);
@@ -180,6 +191,9 @@ async function main() {
       item.asset_type = normalizeAssetType(item.asset_type);
       item.acquired_type = normalizeAcquiredType(item.acquired_type);
       item.acquired_details = item.acquired_details || "";
+      item.reference_number = item.reference_number || "";
+      item.ics_source_number = item.ics_source_number || "";
+      item.ics_distribute_number = item.ics_distribute_number || "";
       item.location ||= "Unassigned";
       item.status = normalizeStatus(item.status);
       item.notes = item.notes || "";
@@ -219,6 +233,9 @@ async function main() {
           item.asset_type,
           item.acquired_type,
           item.acquired_details,
+          item.reference_number,
+          item.ics_source_number,
+          item.ics_distribute_number,
           item.location,
           item.status,
           assignedTeacherId,
@@ -248,6 +265,9 @@ async function main() {
         item.asset_type,
         item.acquired_type,
         item.acquired_details,
+        item.reference_number,
+        item.ics_source_number,
+        item.ics_distribute_number,
         item.location,
         item.status,
         assignedTeacherId,
@@ -262,6 +282,19 @@ async function main() {
   if (unmatchedPersonnel.size > 0) {
     console.log(`Unmatched personnel (${unmatchedPersonnel.size}): ${[...unmatchedPersonnel].sort().join("; ")}`);
   }
+}
+
+function buildFallbackAssetTag(item) {
+  const fingerprint = [
+    item.name || "",
+    item.category || "",
+    item.description || "",
+    item.location || "",
+    item.notes || "",
+  ].join("|");
+
+  const hash = createHash("sha1").update(fingerprint).digest("hex").slice(0, 10).toUpperCase();
+  return `AUTO-${hash}`;
 }
 
 function normalizeValue(field, value) {

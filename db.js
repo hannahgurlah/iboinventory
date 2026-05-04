@@ -41,7 +41,18 @@ if (isPostgres) {
 
 async function ensureDatabase() {
   if (isPostgres) {
-    await db.exec(fs.readFileSync(POSTGRES_SCHEMA_PATH, "utf8"));
+    const postgresSchemaSql = fs.readFileSync(POSTGRES_SCHEMA_PATH, "utf8");
+    const viewMarker = "CREATE VIEW inventory_listing AS";
+    const schemaWithoutView = postgresSchemaSql.includes(viewMarker)
+      ? postgresSchemaSql.slice(0, postgresSchemaSql.indexOf(viewMarker))
+      : postgresSchemaSql;
+
+    await db.exec(schemaWithoutView);
+    await ensurePostgresColumn("inventory_items", "reference_number", "TEXT DEFAULT ''");
+    await ensurePostgresColumn("inventory_items", "ics_source_number", "TEXT DEFAULT ''");
+    await ensurePostgresColumn("inventory_items", "ics_distribute_number", "TEXT DEFAULT ''");
+    await db.exec("DROP VIEW IF EXISTS inventory_listing;");
+    await db.exec(createInventoryListingViewSql());
     const teacherCount = Number((await db.prepare("SELECT COUNT(*) AS count FROM teachers").get())?.count || 0);
 
     if (teacherCount === 0) {
@@ -61,6 +72,9 @@ async function ensureDatabase() {
   await ensureColumn("inventory_items", "unit_of_measurement", "TEXT NOT NULL DEFAULT 'piece'");
   await ensureColumn("inventory_items", "acquired_type", "TEXT NOT NULL DEFAULT 'Not Applicable'");
   await ensureColumn("inventory_items", "acquired_details", "TEXT DEFAULT ''");
+  await ensureColumn("inventory_items", "reference_number", "TEXT DEFAULT ''");
+  await ensureColumn("inventory_items", "ics_source_number", "TEXT DEFAULT ''");
+  await ensureColumn("inventory_items", "ics_distribute_number", "TEXT DEFAULT ''");
   const teacherCount = Number((await db.prepare("SELECT COUNT(*) AS count FROM teachers").get())?.count || 0);
 
   if (teacherCount === 0) {
@@ -104,6 +118,9 @@ async function ensureInventoryQuantityDefaultsSqlite() {
         asset_type TEXT NOT NULL CHECK (asset_type IN ('PPE', 'Semi-Expandable', 'Not Expandable')),
         acquired_type TEXT NOT NULL DEFAULT 'Not Applicable' CHECK (acquired_type IN ('Purchase', 'Donated', 'Not Applicable')),
         acquired_details TEXT DEFAULT '',
+        reference_number TEXT DEFAULT '',
+        ics_source_number TEXT DEFAULT '',
+        ics_distribute_number TEXT DEFAULT '',
         location TEXT NOT NULL,
         status TEXT NOT NULL CHECK (status IN ('Available', 'Assigned', 'Maintenance', 'Retired')),
         assigned_teacher_id TEXT REFERENCES teachers(id) ON DELETE SET NULL,
@@ -133,6 +150,9 @@ async function ensureInventoryQuantityDefaultsSqlite() {
         asset_type,
         acquired_type,
         acquired_details,
+        reference_number,
+        ics_source_number,
+        ics_distribute_number,
         location,
         status,
         assigned_teacher_id,
@@ -159,6 +179,9 @@ async function ensureInventoryQuantityDefaultsSqlite() {
         asset_type,
         acquired_type,
         acquired_details,
+        COALESCE(reference_number, ''),
+        COALESCE(ics_source_number, ''),
+        COALESCE(ics_distribute_number, ''),
         location,
         status,
         assigned_teacher_id,
@@ -186,6 +209,18 @@ async function ensureColumn(tableName, columnName, definition) {
   }
 }
 
+async function ensurePostgresColumn(tableName, columnName, definition) {
+  const column = await db.prepare(`
+    SELECT column_name
+    FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = ? AND column_name = ?
+  `).get(tableName, columnName);
+
+  if (!column) {
+    await db.exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definition}`);
+  }
+}
+
 function createInventoryListingViewSql() {
   return `
     CREATE VIEW inventory_listing AS
@@ -207,6 +242,9 @@ function createInventoryListingViewSql() {
       i.asset_type,
       i.acquired_type,
       i.acquired_details,
+      i.reference_number,
+      i.ics_source_number,
+      i.ics_distribute_number,
       i.location,
       i.status,
       i.assigned_date,

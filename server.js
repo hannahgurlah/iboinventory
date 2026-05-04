@@ -43,6 +43,42 @@ if (require.main === module) {
 }
 
 async function handleApi(request, response, url) {
+  if (request.method === "GET" && url.pathname === "/api/migrate-sqlite-temp") {
+    try {
+      const { DatabaseSync } = require("node:sqlite");
+      const path = require("node:path");
+      const SQLITE_DB_PATH = path.join(__dirname, "database", "ibo.db");
+      const sqlite = new DatabaseSync(SQLITE_DB_PATH);
+      sqlite.exec("PRAGMA foreign_keys = ON;");
+      
+      const teachers = sqlite.prepare("SELECT * FROM teachers ORDER BY last_name, first_name").all();
+      const inventoryItems = sqlite.prepare("SELECT * FROM inventory_items ORDER BY updated_at, name").all();
+      const stockMovements = sqlite.prepare("SELECT * FROM stock_movements ORDER BY created_at, id").all();
+
+      const { db } = require("./db");
+      await db.transaction(async (tx) => {
+        await tx.exec("DELETE FROM stock_movements;");
+        await tx.exec("DELETE FROM inventory_items;");
+        await tx.exec("DELETE FROM teachers;");
+
+        for (const teacher of teachers) {
+            await tx.prepare(`INSERT INTO teachers (id, last_name, first_name, middle_name, suffix_name, department, current_position, email, date_of_birth, date_hired_toledo, date_hired_government, gsis_number, philhealth_number, tin_number, pagibig_number, sss_number, civil_status, gender, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`).run(teacher.id, teacher.last_name, teacher.first_name, teacher.middle_name, teacher.suffix_name, teacher.department, teacher.current_position, teacher.email, teacher.date_of_birth, teacher.date_hired_toledo, teacher.date_hired_government, teacher.gsis_number, teacher.philhealth_number, teacher.tin_number, teacher.pagibig_number, teacher.sss_number, teacher.civil_status, teacher.gender, teacher.created_at, teacher.updated_at);
+        }
+        for (const item of inventoryItems) {
+            await tx.prepare(`INSERT INTO inventory_items (id, name, category, description, asset_tag, quantity, quantity_per_property_card, quantity_per_physical_count, usable_count, non_usable_count, unit_of_measurement, amount, uacs_code, fund_cluster_code, asset_type, acquired_type, acquired_details, reference_number, ics_source_number, ics_distribute_number, location, status, assigned_teacher_id, assigned_date, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`).run(item.id, item.name, item.category, item.description, item.asset_tag, item.quantity, item.quantity_per_property_card, item.quantity_per_physical_count, item.usable_count, item.non_usable_count, item.unit_of_measurement, item.amount, item.uacs_code, item.fund_cluster_code, item.asset_type, item.acquired_type, item.acquired_details, item.reference_number || "", item.ics_source_number || "", item.ics_distribute_number || "", item.location, item.status, item.assigned_teacher_id, item.assigned_date, item.notes, item.created_at, item.updated_at);
+        }
+        for (const movement of stockMovements) {
+            await tx.prepare(`INSERT INTO stock_movements (id, inventory_item_id, movement_type, quantity, movement_date, personnel_name, remarks, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`).run(movement.id, movement.inventory_item_id, movement.movement_type, movement.quantity, movement.movement_date, movement.personnel_name, movement.remarks, movement.created_at);
+        }
+      });
+      sendJson(response, 200, { success: true, records: teachers.length + inventoryItems.length + stockMovements.length });
+    } catch(err) {
+      console.error(err);
+      sendJson(response, 500, { error: err.message, stack: err.stack });
+    }
+    return;
+  }
+
   if (request.method === "GET" && /^\/api\/inventory\/[^/]+\/movements$/.test(url.pathname)) {
     const itemId = decodeURIComponent(url.pathname.split("/")[3]);
     const item = await db.prepare("SELECT id FROM inventory_items WHERE id = ?").get(itemId);
@@ -325,6 +361,9 @@ async function handleApi(request, response, url) {
           asset_type,
           acquired_type,
           acquired_details,
+          reference_number,
+          ics_source_number,
+          ics_distribute_number,
           location,
           status,
           assigned_teacher_id,
@@ -361,6 +400,9 @@ async function handleApi(request, response, url) {
           asset_type,
           acquired_type,
           acquired_details,
+          reference_number,
+          ics_source_number,
+          ics_distribute_number,
           location,
           status,
           assigned_teacher_id,
@@ -403,13 +445,16 @@ async function handleApi(request, response, url) {
         asset_type,
         acquired_type,
         acquired_details,
+        reference_number,
+        ics_source_number,
+        ics_distribute_number,
         location,
         status,
         assigned_teacher_id,
         assigned_date,
         notes,
         updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
     `).run(
       id,
       body.name,
@@ -428,6 +473,9 @@ async function handleApi(request, response, url) {
       body.assetType,
       body.acquiredType,
       body.acquiredDetails || "",
+      body.referenceNumber || "",
+      body.icsSourceNumber || "",
+      body.icsDistributeNumber || "",
       body.location,
       body.status,
       nullable(body.teacherId),
@@ -462,6 +510,9 @@ async function handleApi(request, response, url) {
         asset_type = ?,
         acquired_type = ?,
         acquired_details = ?,
+        reference_number = ?,
+        ics_source_number = ?,
+        ics_distribute_number = ?,
         location = ?,
         status = ?,
         assigned_teacher_id = ?,
@@ -486,6 +537,9 @@ async function handleApi(request, response, url) {
       body.assetType,
       body.acquiredType,
       body.acquiredDetails || "",
+      body.referenceNumber || "",
+      body.icsSourceNumber || "",
+      body.icsDistributeNumber || "",
       body.location,
       body.status,
       nullable(body.teacherId),
@@ -566,6 +620,9 @@ function mapInventoryRow(row) {
     assetType: row.asset_type,
     acquiredType: row.acquired_type || "Not Applicable",
     acquiredDetails: row.acquired_details || "",
+    referenceNumber: row.reference_number || "",
+    icsSourceNumber: row.ics_source_number || "",
+    icsDistributeNumber: row.ics_distribute_number || "",
     location: row.location,
     status: row.status,
     teacherId: row.assigned_teacher_id || "",
